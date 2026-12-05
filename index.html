@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>بوت تجريبي</title>
+<style>
+:root{color-scheme:light dark;--card:#8881}
+body{font:16px -apple-system,system-ui,sans-serif;max-width:480px;margin:auto;padding:max(20px,env(safe-area-inset-top)) 16px}
+h1{font-size:22px;margin:0 0 4px}small{opacity:.65}
+select,button{font:inherit;width:100%;padding:12px;margin-top:10px;border-radius:12px;border:1px solid #8884}
+button{background:#0a7d5a;color:#fff;border:0}
+.card{background:var(--card);border-radius:14px;padding:12px 14px;margin-top:14px}
+.row{display:flex;justify-content:space-between;padding:5px 0}
+b{direction:ltr}
+</style>
+</head>
+<body>
+<h1>بوت تجريبي</h1>
+<small>فلوس وهمية فقط، ما ينفذ أي أمر حقيقي</small>
+<select id="sym" aria-label="العملة"></select>
+<button id="run">حدّث</button>
+<div id="out" aria-live="polite"></div>
+<button id="start">ابدأ المتابعة الوهمية من الآن</button>
+<p><small>تنفيذ: بن فيصل</small></p>
+<script>
+const COINS=["BTC","ETH","SOL","BNB","XRP","DOGE","ADA","AVAX","LINK","TON"];
+const FAST=20,SLOW=50,CASH=1000,FEE=.001,SLIP=.0005,STOP=.05;
+const $=id=>document.getElementById(id);
+const store={get(k){try{return +localStorage.getItem(k)||0}catch(e){return 0}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
+COINS.forEach(c=>$("sym").add(new Option(c,c+"USDT")));
+const avg=(a,n,end)=>a.slice(end-n,end).reduce((x,y)=>x+y,0)/n;
+// الإشارة من إغلاق الشمعة i-1 والتنفيذ على افتتاح الشمعة i
+function simulate(c,o,from){
+  let cash=CASH,coin=0,entry=0,trades=0;
+  for(let i=Math.max(from,SLOW+1);i<c.length;i++){
+    const p=o[i],last=c[i-1],now=avg(c,FAST,i)-avg(c,SLOW,i),prev=avg(c,FAST,i-1)-avg(c,SLOW,i-1);
+    if(!coin&&prev<=0&&now>0){entry=p*(1+SLIP);coin=cash*(1-FEE)/entry;cash=0;trades++}
+    else if(coin&&((prev>=0&&now<0)||last<=entry*(1-STOP))){cash=coin*p*(1-SLIP)*(1-FEE);coin=0;trades++}
+  }
+  return {value:cash+coin*c[c.length-1],trades,holding:coin>0};
+}
+const money=v=>v.toFixed(2)+"$";
+const card=(title,rows)=>`<div class="card"><strong>${title}</strong>${rows.map(r=>`<div class="row"><span>${r[0]}</span><b>${r[1]}</b></div>`).join("")}</div>`;
+async function run(){
+  const s=$("sym").value;
+  $("out").innerHTML='<div class="card">جاري التحميل…</div>';
+  try{
+    const res=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}&interval=1h&limit=1000`);
+    if(!res.ok)throw new Error(res.status);
+    const k=(await res.json()).filter(x=>x[6]<Date.now());
+    if(s!==$("sym").value)return;
+    if(k.length<=SLOW+1)throw new Error("بيانات قليلة");
+    const c=k.map(x=>+x[4]),o=k.map(x=>+x[1]),last=c[c.length-1],t=simulate(c,o,SLOW+1);
+    const hold=CASH*(1-FEE)*last/(o[SLOW+1]*(1+SLIP));
+    let html=card("الاختبار على آخر "+Math.round((c.length-SLOW-1)/24)+" يوم",[["البوت",money(t.value)],["شراء واحتفاظ",money(hold)],["عدد العمليات",t.trades]]);
+    const since=store.get("since_"+s);
+    if(since){
+      let i=k.findIndex(x=>x[0]>since); if(i<0)i=k.length;
+      const w=simulate(c,o,i);
+      html+=card("المتابعة الوهمية",[["البداية",new Date(since).toLocaleDateString("ar-SA-u-ca-gregory")],["المحفظة",money(w.value)],["الوضع",w.holding?"شاري":"كاش"],["العمليات",w.trades]]);
+      if(since<k[0][6])html+='<p><small>مر أكثر من ٤٠ يوم، المتابعة تحسب المتاح فقط. ابدأ من جديد.</small></p>';
+    }
+    $("out").innerHTML=html;
+  }catch(e){
+    $("out").innerHTML='<div class="card">ما قدرت أجيب الأسعار. تأكد من الاتصال وجرب مرة ثانية.</div>';
+  }
+}
+$("run").onclick=run;$("sym").onchange=run;
+$("start").onclick=()=>{
+  const k="since_"+$("sym").value;
+  if(store.get(k)&&!confirm("تبدأ المتابعة من جديد؟"))return;
+  if(!store.set(k,Date.now()))alert("المتصفح ما يسمح بالحفظ");
+  run();
+};
+run();
+</script>
+</body>
+</html>
