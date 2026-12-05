@@ -23,6 +23,8 @@ b{direction:ltr}
 <button id="run">حدّث</button>
 <div id="out" aria-live="polite"></div>
 <button id="start">ابدأ المتابعة الوهمية من الآن</button>
+<button id="yearBtn">اختبار سنة كاملة</button>
+<div id="year" aria-live="polite"></div>
 <p><small>تنفيذ: بن فيصل</small></p>
 <script>
 const COINS=["BTC","ETH","SOL","BNB","XRP","DOGE","ADA","AVAX","LINK","TON"];
@@ -32,12 +34,13 @@ const store={get(k){try{return +localStorage.getItem(k)||0}catch(e){return 0}},s
 COINS.forEach(c=>$("sym").add(new Option(c,c+"USDT")));
 const avg=(a,n,end)=>a.slice(end-n,end).reduce((x,y)=>x+y,0)/n;
 // الإشارة من إغلاق الشمعة i-1 والتنفيذ على افتتاح الشمعة i
-function simulate(c,o,from){
+function simulate(c,o,from,each){
   let cash=CASH,coin=0,entry=0,trades=0;
   for(let i=Math.max(from,SLOW+1);i<c.length;i++){
     const p=o[i],last=c[i-1],now=avg(c,FAST,i)-avg(c,SLOW,i),prev=avg(c,FAST,i-1)-avg(c,SLOW,i-1);
     if(!coin&&prev<=0&&now>0){entry=p*(1+SLIP);coin=cash*(1-FEE)/entry;cash=0;trades++}
     else if(coin&&((prev>=0&&now<0)||last<=entry*(1-STOP))){cash=coin*p*(1-SLIP)*(1-FEE);coin=0;trades++}
+    if(each)each(i,cash+coin*c[i]);
   }
   return {value:cash+coin*c[c.length-1],trades,holding:coin>0};
 }
@@ -67,7 +70,49 @@ async function run(){
     $("out").innerHTML='<div class="card">ما قدرت أجيب الأسعار. تأكد من الاتصال وجرب مرة ثانية.</div>';
   }
 }
-$("run").onclick=run;$("sym").onchange=run;
+async function history(s){
+  const H=3600000,d=new Date(),start=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-12,1);
+  let t=start-(SLOW+1)*H,all=[];
+  while(t<Date.now()){
+    const res=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}&interval=1h&limit=1000&startTime=${t}`);
+    if(!res.ok)throw new Error(res.status);
+    const k=await res.json();
+    if(!k.length)break;
+    all=all.concat(k);t=k[k.length-1][0]+H;
+  }
+  return {k:all.filter(x=>x[6]<Date.now()),start};
+}
+async function year(){
+  const s=$("sym").value,box=$("year");
+  box.innerHTML='<div class="card">جاري اختبار السنة…</div>';
+  $("yearBtn").disabled=true;
+  try{
+    const {k,start}=await history(s);
+    const c=k.map(x=>+x[4]),o=k.map(x=>+x[1]);
+    const from=Math.max(k.findIndex(x=>x[0]>=start),SLOW+1);
+    if(from>=k.length)throw new Error("بيانات قليلة");
+    const months=[];let prevV=CASH,prevP=o[from];
+    const t=simulate(c,o,from,(i,v)=>{
+      const m=new Date(k[i][0]).toISOString().slice(0,7);
+      let last=months[months.length-1];
+      if(!last||last.m!==m){
+        if(last){prevV=last.v;prevP=last.p}
+        last={m,v0:prevV,p0:prevP};months.push(last);
+      }
+      last.v=v;last.p=c[i];
+    });
+    const pct=x=>(x>0?"+":"")+(x*100).toFixed(1)+"%";
+    const wins=months.filter(x=>x.v>x.v0).length,losses=months.filter(x=>x.v<x.v0).length;
+    box.innerHTML=card(s.replace("USDT","")+": من "+months[0].m+" إلى الآن",[["البوت",money(t.value)],["شراء واحتفاظ",money(CASH*(1-FEE)*c[c.length-1]/(o[from]*(1+SLIP)))],["أشهر ربح",wins],["أشهر خسارة",losses],["عدد العمليات",t.trades]])
+      +card("شهر بشهر (البوت | السعر)",months.map(x=>[x.m,pct(x.v/x.v0-1)+" | "+pct(x.p/x.p0-1)]))
+      +'<p><small>الشهر الأخير ما اكتمل.</small></p>';
+  }catch(e){
+    box.innerHTML='<div class="card">ما قدرت أجيب أسعار السنة. جرب مرة ثانية.</div>';
+  }
+  $("yearBtn").disabled=false;
+}
+$("yearBtn").onclick=year;
+$("run").onclick=run;$("sym").onchange=()=>{$("year").innerHTML="";run()};
 $("start").onclick=()=>{
   const k="since_"+$("sym").value;
   if(store.get(k)&&!confirm("تبدأ المتابعة من جديد؟"))return;
